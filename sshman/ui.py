@@ -23,6 +23,7 @@ from typing import Callable, Dict, List, Optional, Tuple
 from . import mcp_ui, theme, widgets
 from .config import DEFAULT_SETTINGS, Profile, ProfileStore
 from .mcp_server import McpServer
+from .drop import FileDrops
 from .reorder import CardDrag
 from .ssh import build_ssh_command, make_session
 from .terminal import CHROME_H, TerminalWidget
@@ -183,6 +184,7 @@ class App:
         self._draw_sidebar()
         self._show_welcome()
         self._refresh_subtitle()
+        self.drops = FileDrops(self, self.term_frame)
         self.mcp = McpServer(self, lambda *a: mcp_ui.ask(self, *a))
         if self.settings.get("mcp_enabled") and not self.mcp.start():
             self._set_status("MCP server: " + self.mcp.error, "error")
@@ -1180,6 +1182,7 @@ class App:
         widget.on_disconnect = lambda tid=tab_id: self.disconnect_tab(tid)
         widget.on_reconnect = lambda tid=tab_id: self.reconnect_tab(tid)
         widget.container = container
+        self.drops.attach(widget)
         widget.start()
         self.terminals[tab_id] = widget
         self.tabs.append({"id": tab_id, "name": profile.name, "profile_id": profile.id,
@@ -2755,6 +2758,7 @@ class App:
 
     def quit(self) -> None:
         self.mcp.stop()
+        self.drops.stop()
         if self.chat is not None:
             for agent in self.chat.agents:
                 agent.stop()

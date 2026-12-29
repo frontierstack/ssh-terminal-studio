@@ -34,7 +34,7 @@ from .ai import IN_SESSION, MAX_TOOL_CHARS, TOOLS, AIError, Cancelled, TerminalT
 
 HOST = "127.0.0.1"
 PATH = "/mcp"
-VERSION = "1.0.0"
+VERSION = "1.1.0"
 MODERN = "2026-07-28"
 LEGACY = ("2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05")
 MAX_BODY = 2_000_000
@@ -72,8 +72,8 @@ ACTIONS = (
     ("This computer", "Off by default, and always asks.", [
         ("list_local_files", "List local files", "File names in a folder on this computer."),
         ("read_local_file", "Read local file", "Read a text file on this computer."),
-        ("upload_file", "Upload file", "Copy a local file to the host."),
-        ("download_file", "Download file", "Save a remote file on this computer."),
+        ("upload_file", "Upload file", "Copy a local file or folder to the host."),
+        ("download_file", "Download file", "Save a remote file or folder on this computer."),
         ("create_profile", "Create profile", "Save a new server, without a password."),
     ]),
 )

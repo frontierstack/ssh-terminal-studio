@@ -33,7 +33,10 @@
 | **Terminal** | Its own xterm-compatible engine: true color, `vim`, `htop`, `less`, bracketed paste, scrollback, zoom. |
 | **Safe pasting** | A large paste at a prompt is held until you press Enter. |
 | **Quick commands** | One-click commands per profile. |
-| **Files** | The assistant can upload, download and edit remote files over SFTP, with `.bak` copies. |
+| **Drag files in** | Drop files or folders on an SSH terminal. They upload to its current folder and the path is typed for you. |
+| **Drag files out** | Names in the terminal that exist on the host are underlined. Drag one to the desktop or a folder, or click it for a menu. |
+| **Large transfers** | Compressed on the way when that helps, with a progress card: speed, time left, cancel. |
+| **Files for the assistant** | It can move files and folders both ways, and edit remote files with `.bak` copies. |
 | **AI assistant** | Bring your own API key: OpenAI, Claude, Gemini, OpenRouter, or a local model. |
 | **MCP server** | Optional. Lets Claude, the ChatGPT desktop app and Codex use your sessions, with your approval. |
 | **Themes** | Midnight, Slate, Graphite, Forest, Ember, Aurora and Paper. |
@@ -50,7 +53,7 @@ The file is not code-signed, so Windows SmartScreen may warn about it. You can c
 SHA-256 in the release notes:
 
 ```powershell
-Get-FileHash .\SSH-Terminal-Studio-1.0.0-win-x64.exe
+Get-FileHash .\SSH-Terminal-Studio-1.1.0-win-x64.exe
 ```
 
 Your data is kept in `%APPDATA%\SSH Terminal Studio`.
@@ -183,8 +186,8 @@ Every action has its own switch.
 | `write_remote_file` | Create or replace a file, keeping a `.bak` | On | Always asks |
 | `list_local_files` | List files on your computer | **Off** | Always asks |
 | `read_local_file` | Read a file on your computer | **Off** | Always asks |
-| `upload_file` | Copy a local file to the host | **Off** | Always asks |
-| `download_file` | Save a remote file on your computer | **Off** | Always asks |
+| `upload_file` | Copy a local file or folder to the host | **Off** | Always asks |
+| `download_file` | Save a remote file or folder on your computer | **Off** | Always asks |
 | `create_profile` | Save a new server, without a password | **Off** | Always asks |
 
 In a **Local** tab, commands run on your own computer, so they always ask.
@@ -241,6 +244,8 @@ sshman/
   config.py            profiles and settings
   vault.py             encryption of saved secrets
   ai.py, chat.py       assistant: API client, tools, panel
+  transfer.py          uploads and downloads, compression
+  drop.py, links.py    dragging files in and out, clickable names
   mcp_server.py        MCP server, stdio bridge, easy connect
   mcp_ui.py            MCP approvals and settings page
 tools/                 exe build, demo SSH server, screenshots

@@ -17,6 +17,7 @@ import posixpath
 import re
 import shutil
 import ssl
+import stat
 import threading
 import time
 import urllib.error
@@ -26,6 +27,8 @@ import uuid
 from typing import Callable, Dict, List, Optional, Tuple
 
 from . import paste as pasting
+from .transfer import Cancelled as TransferCancelled
+from .transfer import Transfer
 from .vterm import looks_like_prompt
 
 MAX_TOOL_CHARS = 14000
@@ -434,9 +437,9 @@ TOOLS = [
     _fn("disconnect_session", "Disconnect a session but keep its tab and scrollback.", {"session_id": _SID}),
     _fn("reconnect_session", "Reconnect a disconnected session in its existing tab.", {"session_id": _SID}),
     _fn("close_session", "Close a session's tab.", {"session_id": _SID}),
-    _fn("upload_file", "Copy a file from this computer to the session's host (SFTP for SSH "
-                       "sessions). Creates missing folders. Use for scripts, configs, patches, "
-                       "binaries the user has locally.",
+    _fn("upload_file", "Copy a file or a whole folder from this computer to the session's host. "
+                       "Creates missing folders; large ones are compressed on the way. An existing "
+                       "file is replaced; a folder whose name is taken gets a new name (see \"to\").",
         {"local_path": {"type": "string", "description": "Path on this computer"},
          "remote_path": {"type": "string", "description": "Destination path on the host "
                                                           "(file path, or a folder ending in /). "
@@ -453,7 +456,9 @@ TOOLS = [
         {"remote_path": {"type": "string"},
          "max_bytes": {"type": "integer", "description": "default 20000"},
          "session_id": _SID}, ["remote_path"]),
-    _fn("download_file", "Copy a file from the session's host to this computer.",
+    _fn("download_file", "Copy a file or a whole folder from the session's host to this computer. "
+                         "Large ones are compressed on the way. An existing file is replaced; a "
+                         "folder whose name is taken gets a new name (see \"to\").",
         {"remote_path": {"type": "string"},
          "local_path": {"type": "string", "description": "Destination on this computer (file or folder)"},
          "session_id": _SID}, ["remote_path", "local_path"]),
@@ -902,54 +907,61 @@ class TerminalTools:
         except Exception:
             pass
 
+    @staticmethod
+    def _copy_local(src: str, dest: str) -> dict:
+        """Both ends are this computer."""
+        os.makedirs(os.path.dirname(dest), exist_ok=True)
+        if os.path.isdir(src):
+            if os.path.exists(dest):
+                raise AIError(f"{dest} already exists")
+            shutil.copytree(src, dest)
+        else:
+            shutil.copyfile(src, dest)
+        return {"ok": True, "to": dest}
+
+    def _transfer(self, tab, kind: str, work: Callable[[Transfer], str]) -> dict:
+        """Run a transfer with the progress card in the session's terminal."""
+        job = Transfer(tab["session"].client, kind, tab["session"].profile.host, stopped=self._cancelled)
+        term = self.app.terminals.get(tab["id"])
+        if term is not None:
+            self.app._post(self.app.drops.watch, term, job)
+        try:
+            to = job.single(lambda: work(job))
+        except TransferCancelled:
+            if self._cancelled():
+                raise Cancelled()
+            raise AIError("the user cancelled the transfer")
+        except OSError as exc:
+            raise AIError(f"cannot {'upload' if kind == 'up' else 'download'}: {exc}")
+        finally:
+            if term is not None:
+                self.app._post(self.app.drops.report, term, job)
+        return {"ok": True, "to": to, "bytes": job.sent, "compressed": job.compressed}
+
     def upload_file(self, local_path: str, remote_path: str, session_id: Optional[str] = None):
         src = self._local(local_path)
-        if not os.path.isfile(src):
+        if not os.path.exists(src):
             raise AIError(f"no such local file: {src}")
-        size = os.path.getsize(src)
         tab, kind = self._target(session_id)
         name = os.path.basename(src)
-        self._progress(tab, f"Assistant: uploading {name}")
         if kind == "local":
             dest = self._local_dest(tab, remote_path)
             if remote_path.endswith(("/", "\\")) or os.path.isdir(dest):
                 dest = os.path.join(dest, name)
-            os.makedirs(os.path.dirname(dest), exist_ok=True)
-            shutil.copyfile(src, dest)
-            return {"ok": True, "uploaded": src, "to": dest, "bytes": size}
-        sftp = self._sftp(tab)
-        try:
-            dest = self._rpath(sftp, remote_path)
-            is_dir = remote_path.endswith("/")
-            if not is_dir:
-                try:
-                    import stat as _stat
-                    is_dir = _stat.S_ISDIR(sftp.stat(dest).st_mode)
-                except IOError:
-                    pass
-            if is_dir:
-                self._rmkdirs(sftp, dest)
-                dest = posixpath.join(dest, name)
-            else:
-                folder = posixpath.dirname(dest)
-                if folder:
-                    self._rmkdirs(sftp, folder)
-            last = [0.0]
+            return {"uploaded": src, **self._copy_local(src, dest)}
 
-            def progress(done, total):
-                now = time.monotonic()
-                if total and now - last[0] > 0.7:
-                    last[0] = now
-                    self._progress(tab, f"Assistant: uploading {name} {done * 100 // total}%")
-            sftp.put(src, dest, callback=progress)
+        def work(job: Transfer) -> str:
+            dest, there = self._rpath(job.sftp, remote_path), None
             try:
-                sftp.chmod(dest, os.stat(src).st_mode & 0o777)
-            except Exception:
+                there = job.sftp.stat(dest)
+            except IOError:
                 pass
-        finally:
-            sftp.close()
-        self._progress(tab, f"Assistant: uploaded {name}")
-        return {"ok": True, "uploaded": src, "to": dest, "bytes": size}
+            if remote_path.endswith("/") or (there is not None and stat.S_ISDIR(there.st_mode)):
+                dest = posixpath.join(dest, name)
+            if posixpath.dirname(dest):
+                self._rmkdirs(job.sftp, posixpath.dirname(dest))
+            return job.put(src, dest, replace=True)
+        return {"uploaded": src, **self._transfer(tab, "up", work)}
 
     def write_remote_file(self, remote_path: str, content: str, backup: bool = True,
                           executable: bool = False, session_id: Optional[str] = None):
@@ -1013,25 +1025,19 @@ class TerminalTools:
     def download_file(self, remote_path: str, local_path: str, session_id: Optional[str] = None):
         tab, kind = self._target(session_id)
         dest = self._local(local_path)
+        into = os.path.isdir(dest) or local_path.endswith(("/", "\\"))
         if kind == "local":
             src = self._local_dest(tab, remote_path)
-            if os.path.isdir(dest) or local_path.endswith(("/", "\\")):
-                dest = os.path.join(dest, os.path.basename(src))
-            os.makedirs(os.path.dirname(dest), exist_ok=True)
-            shutil.copyfile(src, dest)
-            return {"ok": True, "downloaded": src, "to": dest, "bytes": os.path.getsize(dest)}
-        sftp = self._sftp(tab)
-        try:
-            src = self._rpath(sftp, remote_path)
-            if os.path.isdir(dest) or local_path.endswith(("/", "\\")):
-                dest = os.path.join(dest, posixpath.basename(src))
-            os.makedirs(os.path.dirname(dest), exist_ok=True)
-            sftp.get(src, dest)
-        except IOError as exc:
-            raise AIError(f"cannot download {remote_path}: {exc}")
-        finally:
-            sftp.close()
-        return {"ok": True, "downloaded": src, "to": dest, "bytes": os.path.getsize(dest)}
+            if not os.path.exists(src):
+                raise AIError(f"no such file: {src}")
+            return {"downloaded": src, **self._copy_local(src, os.path.join(dest, os.path.basename(src)) if into else dest)}
+
+        def work(job: Transfer) -> str:
+            src = self._rpath(job.sftp, remote_path)
+            if into:
+                return job.get(src, dest, replace=True)
+            return job.get(src, os.path.dirname(dest), os.path.basename(dest), replace=True)
+        return {"downloaded": remote_path, **self._transfer(tab, "down", work)}
 
     def list_local_files(self, path: str = "~", pattern: str = "*", recursive: bool = False):
         root = self._local(path)
@@ -1416,7 +1422,7 @@ You can see and operate the user's terminal sessions through tools:
 - read_terminal to look at the current screen or scrollback
 - send_input / send_keys for interactive programs (answer prompts, 'q' to quit a pager,
   ctrl+c to interrupt, editor keystrokes)
-- upload_file / download_file to move files between this computer and a host (SFTP),
+- upload_file / download_file to move files or whole folders between this computer and a host,
   write_remote_file to create or fix a file on the host directly (keeps a .bak),
   read_remote_file to read one; list_local_files / read_local_file to find and read
   files on this computer
