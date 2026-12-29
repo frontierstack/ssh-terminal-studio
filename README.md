@@ -243,26 +243,7 @@ sshman/
   ai.py, chat.py       assistant: API client, tools, panel
   mcp_server.py        MCP server, stdio bridge, easy connect
   mcp_ui.py            MCP approvals and settings page
-tests/                 test suites
 tools/                 exe build, demo SSH server, screenshots
-```
-
-## Tests
-
-Each file is a script that prints PASS or FAIL. Run them one at a time: several drive the real window
-and depend on timing.
-
-```bash
-python tests/test_vterm.py          # terminal engine
-python tests/test_config.py         # profiles, encryption, import and export
-python tests/test_edge_cases.py     # window, tabs, settings, clipboard
-python tests/test_reorder.py        # dragging profile cards
-python tests/test_ai.py             # assistant against a mock API
-python tests/test_assistant.py      # approvals, sessions, pastes
-python tests/test_agent_control.py  # commands in a real bash (WSL on Windows)
-python tests/test_files.py          # file transfer
-python tests/test_mcp.py            # MCP access control, approvals, protocol
-python tests/test_ssh_e2e.py        # needs the demo server on port 2222
 ```
 
 ## Troubleshooting

@@ -27,6 +27,9 @@ tools/sftp_root/
 *.md
 !/README.md
 
+# ---- Test suites stay local
+/tests/
+
 # ---- Python
 __pycache__/
 *.py[cod]
