@@ -1,0 +1,58 @@
+# ---- User data: never commit (hosts, saved passwords, API keys, transcripts)
+profiles*.json
+known_hosts*
+*.key
+secret.key
+logs/
+*.log
+shots/
+.env
+.env.*
+info.txt
+
+# ---- Keys and certificates
+demo_host_key
+*.pem
+*.ppk
+*.pfx
+*.p12
+id_rsa*
+id_ed25519*
+id_ecdsa*
+
+# ---- Demo SFTP server files
+tools/sftp_root/
+
+# ---- Markdown notes stay local; the README is the only one published
+*.md
+!/README.md
+
+# ---- Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+env/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+
+# ---- Build output (binaries are published as GitHub releases)
+build/
+dist/
+*.spec
+*.exe
+*.zip
+
+# ---- Editors, OS, tools
+.vscode/
+.idea/
+.claude/
+*.swp
+*.bak
+*.tmp
+Thumbs.db
+desktop.ini
+.DS_Store
