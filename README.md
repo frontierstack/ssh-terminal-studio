@@ -33,9 +33,9 @@
 | **Terminal** | Its own xterm-compatible engine: true color, `vim`, `htop`, `less`, bracketed paste, scrollback, zoom. |
 | **Safe pasting** | A large paste at a prompt is held until you press Enter. |
 | **Quick commands** | One-click commands per profile. |
-| **Drag files in** | Drop files or folders on an SSH terminal. They upload to its current folder and the path is typed for you. |
-| **Drag files out** | Names in the terminal that exist on the host are underlined. Drag one to the desktop or a folder, or click it for a menu. |
-| **Large transfers** | Compressed on the way when that helps, with a progress card: speed, time left, cancel. |
+| **Drag files in** | Drop files or folders anywhere on the window. They upload to the folder the SSH terminal is in. |
+| **Drag files out** | Files and folders on the host are underlined. Hold `Ctrl` and drag one to the desktop or a folder. `Ctrl`+click selects several; right-click for a menu. |
+| **Transfer progress** | An animated card for every upload and download: speed, time left, cancel. Large files are compressed on the way when that helps. |
 | **Files for the assistant** | It can move files and folders both ways, and edit remote files with `.bak` copies. |
 | **AI assistant** | Bring your own API key: OpenAI, Claude, Gemini, OpenRouter, or a local model. |
 | **MCP server** | Optional. Lets Claude, the ChatGPT desktop app and Codex use your sessions, with your approval. |
@@ -53,7 +53,7 @@ The file is not code-signed, so Windows SmartScreen may warn about it. You can c
 SHA-256 in the release notes:
 
 ```powershell
-Get-FileHash .\SSH-Terminal-Studio-1.1.0-win-x64.exe
+Get-FileHash .\SSH-Terminal-Studio-1.1.1-win-x64.exe
 ```
 
 Your data is kept in `%APPDATA%\SSH Terminal Studio`.
@@ -230,6 +230,7 @@ Keys typed in the terminal go to the server, so app shortcuts use `Ctrl+Shift`.
 | `Ctrl+Shift+K` | Clear the terminal |
 | `Ctrl+Shift+I` | Assistant |
 | `Ctrl` + mouse wheel | Zoom |
+| `Ctrl` + click / drag on a file name | Select it / download it by dragging |
 | `Ctrl+,` | Settings |
 
 ## Project layout

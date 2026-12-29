@@ -1,9 +1,9 @@
 """Dragging files between Explorer and a terminal, and the progress card.
 
-Onto an SSH terminal: files are uploaded to the folder the terminal is in and
-their path is typed at the prompt, without Enter. Onto a local terminal: only the
-path is typed. Out of an SSH terminal: names that exist on the host are links;
-one dragged to the desktop or a folder window is downloaded there.
+Into the window: files are uploaded to the folder the SSH terminal is in. With a
+local terminal in front, their path is typed at its prompt instead. Out of an SSH
+terminal: names that exist on the host are underlined; one dragged with Ctrl held
+to the desktop or a folder window is downloaded there.
 """
 from __future__ import annotations
 
@@ -20,12 +20,10 @@ from tkinter import filedialog
 from tkinter import font as tkfont
 from typing import Callable, List, Optional
 
-from PIL import Image, ImageDraw, ImageTk
+from PIL import Image, ImageChops, ImageDraw, ImageTk
 
 from . import links, theme, widgets
 from .transfer import Transfer, human, terminal_folder
-
-SHOW_AFTER = 0.4             # seconds; a quicker transfer only gets a toast
 
 
 def duration(seconds: float) -> str:
@@ -97,30 +95,34 @@ def accept_files(widget: tk.Misc, on_drop: Callable[[List[str]], None]) -> Optio
 
 # -------------------------------------------------------------------- card --
 class TransferCard(tk.Canvas):
-    """Progress in the corner of the terminal."""
-    W, H, BAR = 392, 96, 6
+    """Animated progress in the corner of the terminal, for both directions."""
+    W, H, BAR, RING = 392, 92, 8, 52
+    LEAST = 1.1                  # seconds the bar takes at least, so that a small file is seen too
+    SLIDE = 0.28
 
     def __init__(self, master, job: Transfer):
         super().__init__(master, width=self.W, height=self.H, highlightthickness=0, bd=0, bg=theme.TERM_BG)
         self.job = job
-        self._shown = 0.0
-        self._samples = [(time.monotonic(), job.sent)]
-        self._photo = None
         self.slot = 0
-        card = widgets.rounded_photo(self, self.W, self.H, 12, theme.CARD, theme.BORDER_SOFT)
+        self._born = time.monotonic()
+        self._ended = 0.0            # when the finished state was first drawn
+        self._leaving = 0.0
+        self._shown = 0.0
+        self._samples = [(self._born, job.sent)]
+        self._photos = {}
+        card = widgets.rounded_photo(self, self.W, self.H, 14, theme.CARD, theme.BORDER_SOFT)
         self.create_image(0, 0, image=card, anchor="nw")
-        badge = widgets.rounded_photo(self, 36, 36, 10, theme.ACCENT_WASH)
-        self.create_image(16, 16, image=badge, anchor="nw")
-        self._icon = self.create_text(34, 33, text="↑" if job.kind == "up" else "↓", fill=theme.ACCENT, font=theme.ui_font(15, True))
-        self._title = self.create_text(64, 25, anchor="w", fill=theme.FG, font=theme.ui_font(10, True))
-        self._detail = self.create_text(64, 45, anchor="w", fill=theme.MUTED, font=theme.ui_font(9))
-        self._percent = self.create_text(self.W - 40, 25, anchor="e", fill=theme.FG, font=theme.ui_font(10, True))
-        self._bar = self.create_image(16, self.H - 24, anchor="nw")
-        self._x = self.create_text(self.W - 21, 25, text="×", fill=theme.MUTED, font=theme.ui_font(13), tags="x")
+        self._icon = self.create_image(14, (self.H - self.RING) // 2, anchor="nw")
+        self._title = self.create_text(80, 24, anchor="w", fill=theme.FG, font=theme.ui_font(10, True))
+        self._detail = self.create_text(80, 44, anchor="w", fill=theme.MUTED, font=theme.ui_font(9))
+        self._percent = self.create_text(self.W - 40, 24, anchor="e", fill=theme.ACCENT, font=theme.ui_font(10, True))
+        self._bar = self.create_image(80, self.H - 26, anchor="nw")
+        self._x = self.create_text(self.W - 21, 24, text="×", fill=theme.MUTED, font=theme.ui_font(13), tags="x")
         self.tag_bind("x", "<Enter>", lambda _e: (self.itemconfigure(self._x, fill=theme.FG), self.configure(cursor="hand2")))
         self.tag_bind("x", "<Leave>", lambda _e: (self.itemconfigure(self._x, fill=theme.MUTED), self.configure(cursor="")))
         self.tag_bind("x", "<Button-1>", lambda _e: self.close())
-        self.place(relx=1.0, x=-28, y=48, anchor="ne")
+        self.place(relx=1.0, x=self.W, y=48, anchor="ne")
+        tk.Misc.lift(self)           # Canvas.lift is about its items
         self._tick()
 
     def close(self) -> None:
@@ -128,29 +130,84 @@ class TransferCard(tk.Canvas):
         if self.job.state == "working":
             self.job.cancel()
             self.itemconfigure(self._detail, text="Cancelling…")
-        else:
-            self.destroy()
+        elif not self._leaving:
+            self._leaving = time.monotonic()
 
-    def _fit(self, text: str, width: int) -> str:
-        font = tkfont.Font(root=self, font=theme.ui_font(10, True))
+    def _fit(self, text: str, width: int, bold: bool = True) -> str:
+        font = tkfont.Font(root=self, font=theme.ui_font(10 if bold else 9, bold))
         if font.measure(text) <= width:
             return text
         while text and font.measure(text + "…") > width:
             text = text[:-1]
         return text + "…"
 
-    def _paint_bar(self, part: float, colour: str) -> None:
-        s, w = 3, self.W - 32
-        img = Image.new("RGB", (w * s, self.BAR * s), theme.CARD)
+    # ---- pictures, drawn three times as large and scaled down
+    def _put(self, item: int, img: Image.Image, size: tuple) -> None:
+        self._photos[item] = ImageTk.PhotoImage(img.resize(size, Image.LANCZOS), master=self)
+        self.itemconfigure(item, image=self._photos[item])
+
+    def _draw_ring(self, part: float, now: float, colour: str) -> None:
+        """A ring that fills up around an arrow that keeps travelling."""
+        s, n = 3, self.RING * 3
+        img = Image.new("RGB", (n, n), theme.CARD)
         draw = ImageDraw.Draw(img)
+        edge = 2 * s
+        draw.ellipse((edge, edge, n - edge, n - edge), fill=theme.ACCENT_WASH if not self._ended else theme.CARD,
+                     outline=theme.BORDER_SOFT, width=4 * s)
+        if part > 0:
+            draw.arc((edge, edge, n - edge, n - edge), -90, -90 + 360 * min(1.0, part), fill=colour, width=4 * s)
+        mid = n / 2
+        if self._ended:
+            grown = min(1.0, (now - self._ended) / 0.3)
+            if self.job.state == "done":
+                points = [(mid - 10 * s, mid + 1 * s), (mid - 3 * s, mid + 8 * s), (mid + 11 * s, mid - 7 * s)]
+                first = min(1.0, grown / 0.35)
+                line = [points[0], tuple(a + (b - a) * first for a, b in zip(points[0], points[1]))]
+                if grown > 0.35:
+                    rest = (grown - 0.35) / 0.65
+                    line.append(tuple(a + (b - a) * rest for a, b in zip(points[1], points[2])))
+                draw.line(line, fill=colour, width=4 * s, joint="curve")
+            else:
+                draw.line((mid, mid - 10 * s, mid, mid + 3 * s), fill=colour, width=4 * s)
+                draw.ellipse((mid - 2.5 * s, mid + 7 * s, mid + 2.5 * s, mid + 12 * s), fill=colour)
+        else:
+            glyph = Image.new("L", (n, n), 0)
+            pen = ImageDraw.Draw(glyph)
+            way = 1 if self.job.kind == "up" else -1
+            travel = 34 * s
+            for k in (0, 1):         # one leaves while the next one arrives
+                y = mid + way * (0.5 - ((now * 0.9 + k * 0.5) % 1.0)) * 2 * travel
+                pen.line((mid, y + way * 9 * s, mid, y - way * 7 * s), fill=255, width=3 * s)
+                pen.line((mid - 7 * s, y - way * 1 * s, mid, y - way * 8 * s, mid + 7 * s, y - way * 1 * s),
+                         fill=255, width=3 * s, joint="curve")
+            window = Image.new("L", (n, n), 0)
+            ImageDraw.Draw(window).ellipse((8 * s, 8 * s, n - 8 * s, n - 8 * s), fill=255)
+            img.paste(Image.new("RGB", (n, n), colour), (0, 0), ImageChops.multiply(glyph, window))
+        self._put(self._icon, img, (self.RING, self.RING))
+
+    def _draw_bar(self, part: float, now: float, colour: str) -> None:
+        """A bar with a light that runs along it while data moves."""
+        s, w = 3, self.W - 80 - 18
+        size = (w * s, self.BAR * s)
         r = self.BAR * s // 2
-        draw.rounded_rectangle((0, 0, w * s - 1, self.BAR * s - 1), r, fill=theme.BORDER_SOFT)
+        img = Image.new("RGB", size, theme.CARD)
+        ImageDraw.Draw(img).rounded_rectangle((0, 0, size[0] - 1, size[1] - 1), r, fill=theme.BORDER_SOFT)
         if part > 0:
             end = max(self.BAR * s, int(w * s * min(1.0, part)))
-            draw.rounded_rectangle((0, 0, end - 1, self.BAR * s - 1), r, fill=colour)
-        self._photo = ImageTk.PhotoImage(img.resize((w, self.BAR), Image.LANCZOS), master=self)
-        self.itemconfigure(self._bar, image=self._photo)
+            mask = Image.new("L", size, 0)
+            ImageDraw.Draw(mask).rounded_rectangle((0, 0, end - 1, size[1] - 1), r, fill=255)
+            fill = Image.new("RGB", size, colour)
+            if not self._ended:
+                reach = 60 * s
+                glow = Image.new("L", (2 * reach, 1))
+                glow.putdata([int(150 * (1 - abs(i - reach) / reach) ** 2) for i in range(2 * reach)])
+                glow = glow.resize((2 * reach, size[1]))
+                at = int((now * 0.75 % 1.0) * (end + 2 * reach)) - 2 * reach
+                fill.paste(Image.new("RGB", glow.size, "#ffffff"), (at, 0), glow)
+            img.paste(fill, (0, 0), mask)
+        self._put(self._bar, img, (w, self.BAR))
 
+    # ---- each frame
     def speed(self) -> float:
         now = time.monotonic()
         if now - self._samples[-1][0] >= 0.25:
@@ -160,50 +217,69 @@ class TransferCard(tk.Canvas):
         return max(0.0, (b1 - b0) / (t1 - t0)) if t1 > t0 else 0.0
 
     def _tick(self) -> None:
-        job = self.job
-        if job.state != "working":
-            self._finish()
+        job, now = self.job, time.monotonic()
+        if job.state == "cancelled" and not self._leaving:
+            self._leaving = now
+        # slides in from the right and out again
+        rest = 1 - min(1.0, (now - self._born) / self.SLIDE)
+        if self._leaving:
+            rest = min(1.0, (now - self._leaving) / self.SLIDE)
+            if rest >= 1:
+                self.destroy()
+                return
+        self.place_configure(x=int(-28 + (self.W + 28) * rest ** 3), y=48 + self.slot * (self.H + 10))
+        if not self._ended:
+            self._working(job, now)
+        age = now - self._ended if self._ended else 0.0
+        if age < 0.4:
+            colour = theme.ACCENT if not self._ended else theme.SUCCESS if job.state == "done" else theme.ERROR
+            self._draw_ring(self._shown, now, colour)
+            self._draw_bar(self._shown, now, colour)
+        if self._ended and job.state == "done" and age > 6 and not self._leaving:
+            self._leaving = now
+        self.after(33 if age < 0.4 or self._leaving else 100, self._tick)
+
+    def _working(self, job: Transfer, now: float) -> None:
+        part = 1.0 if job.state == "done" else min(0.99, job.sent / job.total) if job.total else 0.0
+        part = min(part, (now - self._born) / self.LEAST)
+        self._shown = part if part < self._shown else self._shown + (part - self._shown) * 0.3
+        if job.state == "failed" or (job.state == "done" and self._shown > 0.985):
+            self._finish(now)
             return
-        part = job.sent / job.total if job.total else 0.0
-        self._shown = part if part < self._shown else self._shown + (part - self._shown) * 0.25
-        title = job.name or "Preparing"
+        verb = "Uploading" if job.kind == "up" else "Downloading"
+        title = f"{verb} {job.name}" if job.name else verb
         if job.count > 1:
             title = f"{max(1, job.index)} of {job.count}  ·  {title}"
         speed = self.speed()
-        detail = f"{human(job.sent)} of {human(job.total)}" if job.total else "Preparing…"
-        if speed > 0 and job.total:
+        if job.total:
+            detail = f"{human(min(job.total, self._shown * job.total))} of {human(job.total)}"
+        else:
+            detail = "Preparing…" if job.state == "working" else "Finishing…"
+        if speed > 0 and job.total and job.state == "working":
             detail += f"  ·  {human(speed)}/s  ·  {duration(max(0, job.total - job.sent) / speed)} left"
         if job.compressed:
             detail += "  ·  compressed"
-        self.itemconfigure(self._title, text=self._fit(title, 240))
+        self.itemconfigure(self._title, text=self._fit(title, 222))
         if not job.cancelling:
-            self.itemconfigure(self._detail, text=detail)
+            self.itemconfigure(self._detail, text=self._fit(detail, 294, False))
         self.itemconfigure(self._percent, text=f"{min(99, int(self._shown * 100))}%")
-        self._paint_bar(self._shown, theme.ACCENT)
-        self.after(33, self._tick)
 
-    def _finish(self) -> None:
+    def _finish(self, now: float) -> None:
         job = self.job
-        if job.state == "cancelled":
-            self.destroy()
-            return
+        self._ended = now
         ok = job.state == "done"
-        colour = theme.SUCCESS if ok else theme.ERROR
-        self.itemconfigure(self._icon, text="✓" if ok else "!", fill=colour)
+        if ok:
+            self._shown = 1.0
         self.itemconfigure(self._percent, text="")
         self.itemconfigure(self._title, text=self._fit(
-            done_text(job) if ok else ("Upload failed" if job.kind == "up" else "Download failed"), 280))
-        detail = where_text(job) if ok else job.error
-        self.itemconfigure(self._detail, text=self._fit(detail, 306))
-        self._paint_bar(1.0 if ok else self._shown, colour)
-        if ok:
-            if job.kind == "down" and sys.platform == "win32":
-                self.itemconfigure(self._detail, fill=theme.ACCENT, tags="show")
-                self.tag_bind("show", "<Enter>", lambda _e: self.configure(cursor="hand2"))
-                self.tag_bind("show", "<Leave>", lambda _e: self.configure(cursor=""))
-                self.tag_bind("show", "<Button-1>", lambda _e: subprocess.Popen(
-                    f'explorer /select,"{job.results[-1]}"'))
-            self.after(6000, self.destroy)
+            done_text(job) if ok else ("Upload failed" if job.kind == "up" else "Download failed"), 262))
+        self.itemconfigure(self._detail, text=self._fit(where_text(job) if ok else job.error, 294, False))
+        if ok and job.kind == "down" and sys.platform == "win32":
+            self.itemconfigure(self._detail, fill=theme.ACCENT, tags="show")
+            self.tag_bind("show", "<Enter>", lambda _e: self.configure(cursor="hand2"))
+            self.tag_bind("show", "<Leave>", lambda _e: self.configure(cursor=""))
+            self.tag_bind("show", "<Button-1>", lambda _e: subprocess.Popen(
+                f'explorer /select,"{job.results[-1]}"'))
 
 
 def done_text(job: Transfer) -> str:
@@ -338,46 +414,22 @@ class FileDrops:
         job.folder = folder
         job.add(paths)
         self.jobs[key] = job
-        job.start(lambda j: self.app._post(self._done, term, session, key, j),
+        job.start(lambda j: self.app._post(self._done, key, j),
                   prepare and (lambda: prepare(job)))
         self.watch(term, job)
 
-    def watch(self, term, job: Transfer) -> None:
-        """Show the card if it is still busy in a moment."""
-        def show() -> None:
-            if job.state == "working":
-                self._card(term, job)
-        term.canvas.after(int(SHOW_AFTER * 1000), show)
-
     @staticmethod
-    def _card(term, job: Transfer) -> None:
+    def watch(term, job: Transfer) -> None:
+        """Show how a transfer is going."""
         if not term.canvas.winfo_exists():
             return
-        others = [w for w in term.canvas.master.winfo_children() if isinstance(w, TransferCard)]
+        used = {w.slot for w in term.canvas.master.winfo_children() if isinstance(w, TransferCard)}
         job.card = TransferCard(term.canvas.master, job)
-        used = {w.slot for w in others}
         job.card.slot = next(n for n in range(100) if n not in used)
-        job.card.place_configure(y=48 + job.card.slot * (TransferCard.H + 10))
 
-    def _done(self, term, session, key, job: Transfer) -> None:
+    def _done(self, key, job: Transfer) -> None:
         if self.jobs.get(key) is job:
             del self.jobs[key]
-        if not term.canvas.winfo_exists() or term.session is not session:
-            return
-        typed = False
-        # what did arrive is worth having at the prompt, even if a later file failed
-        if job.kind == "up" and job.results and job.state != "cancelled" and not job.elsewhere and session.alive:
-            typed = self._type(term, [shlex.quote(p) for p in job.results])
-        self.report(term, job, typed)
-
-    def report(self, term, job: Transfer, typed: bool = False) -> None:
-        """How it ended, when there is no card to say so."""
-        if job.card is not None:
-            return
-        if job.state == "failed":
-            self._card(term, job)
-        elif job.state == "done":
-            term.show_toast(done_text(job) if typed else f"{done_text(job)}. {where_text(job)}")
 
     # ---- in
     def dropped(self, paths: List[str]) -> None:
@@ -416,11 +468,11 @@ class FileDrops:
 
     # ---- out
     def attach(self, term) -> None:
-        term.on_link_menu = lambda link, x, y: self._menu(term, link, x, y)
+        term.link_items = lambda found: self._items(term, found)
         term.on_link_drag = lambda found, event, step: self._dragging(term, found, event, step)
 
     def _watch(self) -> None:
-        """Look for names while the pointer rests on an SSH terminal."""
+        """Look for names on the SSH terminal in front, whenever its text has changed."""
         app = self.app
         try:
             app.root.after(200, self._watch)
@@ -430,9 +482,7 @@ class FileDrops:
         for session in [s for s in self.finders if s not in live or not s.alive]:
             self.finders.pop(session).close()
         term = app.terminals.get(app.active)
-        if term is not None and not term.over:
-            self._scans.pop(term, None)          # look again as soon as the pointer is back
-        if term is None or not term.over or term.dragging or term.session.kind != "ssh" \
+        if term is None or term.dragging or term.session.kind != "ssh" \
                 or not term.session.alive or term.screen.in_alt() or term.selection and term.sel_anchor:
             return
         screen = term.screen
@@ -440,7 +490,8 @@ class FileDrops:
         first = screen.view_start_abs()
         key = (term.session, screen.last_write, first, screen.rows, screen.cols)
         last = self._scans.get(term)
-        if now - screen.last_write < 0.25 or (last and last[0] == key and (term.links or now - last[1] < 3)):
+        if now - screen.last_write < 0.25 or (last and last[0] == key and (
+                term.links or not term.over or now - last[1] < 3)):
             return
         if last and now - last[1] < 0.6:
             return
@@ -457,27 +508,30 @@ class FileDrops:
             finder = self.finders[term.session] = links.LinkFinder(term.session)
 
         def show(found) -> None:
-            if term.canvas.winfo_exists() and term.over and not term.dragging:
+            if term.canvas.winfo_exists() and not term.dragging:
                 term.links = found
                 term._dirty = True
         if finder.scan(lines, first, lambda found: app._post(show, found)):
             self._scans = {t: v for t, v in self._scans.items() if t in app.terminals.values()}
             self._scans[term] = (key, now)
 
-    def _menu(self, term, link, x: int, y: int) -> None:
-        name = posixpath.basename(link.path) or link.path
+    def _items(self, term, found) -> list:
+        """What the right-click menu offers for names on the host."""
+        paths = [k.path for k in found]
+        what = (posixpath.basename(paths[0]) or "/") if len(paths) == 1 else f"{len(paths)} items"
+        what = what if len(what) <= 30 else what[:29] + "…"
+        words = " ".join(shlex.quote(p) for p in paths)
 
         def ask() -> None:
-            folder = filedialog.askdirectory(parent=self.app.root, title=f"Download {name} to")
+            folder = filedialog.askdirectory(parent=self.app.root, title=f"Download {what} to")
             if folder:
-                self.download(term, [link.path], os.path.normpath(folder))
-        widgets.PopupMenu(term.canvas, [
-            ("Download", lambda: self.download(term, [link.path], known_folder("Downloads"))),
+                self.download(term, paths, os.path.normpath(folder))
+        return [
+            (f"Download {what}", lambda: self.download(term, paths, known_folder("Downloads"))),
             ("Download to…", ask),
-            None,
-            ("Copy path", lambda: self.app._copy(link.path)),
-            ("Type path at the prompt", lambda: self._type(term, [shlex.quote(link.path)])),
-        ], min_width=220).show(x, y)
+            ("Copy path", lambda: self.app._copy("\n".join(paths))),
+            ("Type path at the prompt", lambda: self._type(term, [words])),
+        ]
 
     def download(self, term, paths: List[str], folder: str) -> None:
         if not term.session.alive:

@@ -933,9 +933,6 @@ class TerminalTools:
             raise AIError("the user cancelled the transfer")
         except OSError as exc:
             raise AIError(f"cannot {'upload' if kind == 'up' else 'download'}: {exc}")
-        finally:
-            if term is not None:
-                self.app._post(self.app.drops.report, term, job)
         return {"ok": True, "to": to, "bytes": job.sent, "compressed": job.compressed}
 
     def upload_file(self, local_path: str, remote_path: str, session_id: Optional[str] = None):

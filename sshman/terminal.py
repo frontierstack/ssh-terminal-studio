@@ -137,8 +137,9 @@ class TerminalWidget:
         self.over = False                     # the pointer is over this terminal
         self.pointed = None                   # the link under it
         self._pressed: Optional[tuple] = None    # (link, x, y) while button 1 is down on one
-        self._menu_job = None
-        self.on_link_menu = None              # app hook: link clicked (link, x_root, y_root)
+        self.ctrl = False                     # Ctrl is held over the terminal
+        self.marked: Dict[str, object] = {}   # path -> link: chosen with Ctrl+click
+        self.link_items = None                # app hook: menu items for a list of links
         self.on_link_drag = None              # app hook: (links, event, "start"|"move"|"drop"|"cancel")
         self.dragging = False                 # a link is being dragged out
         self.on_disconnect = None             # app hook: close this session
@@ -199,6 +200,9 @@ class TerminalWidget:
         c.bind("<B1-Motion>", self._on_motion)
         c.bind("<Motion>", self._on_hover)
         c.bind("<Leave>", self._on_leave)
+        for side in ("L", "R"):
+            c.bind(f"<KeyPress-Control_{side}>", lambda e: self._on_ctrl(e, True))
+            c.bind(f"<KeyRelease-Control_{side}>", lambda e: self._on_ctrl(e, False))
         c.bind("<ButtonRelease-1>", self._on_release)
         c.bind("<Double-Button-1>", self._on_double)
         c.bind("<Triple-Button-1>", self._on_triple)
@@ -666,12 +670,9 @@ class TerminalWidget:
         if self.chrome and event.y < CHROME_H:
             self.sel_anchor = None
             return
-        link = self.link_at(event.x, event.y)
-        if link is not None and not event.state & _SHIFT:
-            # Shift+drag selects text that starts on a name
-            self._pressed = (link, event.x, event.y)
-            self.sel_anchor = None
+        if self._take_link(event):
             return
+        self.marked = {}
         # a click clears the old highlight and arms a new drag; nothing is
         # painted until the pointer actually moves to another cell
         self.selection = None
@@ -696,11 +697,19 @@ class TerminalWidget:
 
     def _on_hover(self, event) -> None:
         self.over = True
+        self._point(event.x, event.y, bool(event.state & _CTRL))
+
+    def _on_ctrl(self, event, held: bool) -> None:
+        if self.over and held != self.ctrl:      # the key repeats while it is held
+            self._point(event.x, event.y, held)
+
+    def _point(self, x: int, y: int, ctrl: bool) -> None:
+        """Names can be picked up while Ctrl is held; show which one that is."""
         if self.dragging:
             return
-        link = self.link_at(event.x, event.y)
-        if link != self.pointed:
-            self.pointed = link
+        link = self.link_at(x, y) if ctrl else None
+        if (link, ctrl) != (self.pointed, self.ctrl):
+            self.pointed, self.ctrl = link, ctrl
             self.canvas.configure(cursor="hand2" if link else "xterm")
             self._dirty = True
 
@@ -708,14 +717,25 @@ class TerminalWidget:
         self.over = False
         if self.dragging or self._pressed:
             return
-        self.pointed = None
-        if self.links:
-            self.links = []
+        if self.pointed or self.ctrl:
+            self.pointed, self.ctrl = None, False
             self.canvas.configure(cursor="xterm")
             self._dirty = True
 
+    def _take_link(self, event) -> bool:
+        """Ctrl + button 1 on a name: a click or the start of a drag."""
+        link = self.link_at(event.x, event.y) if event.state & _CTRL else None
+        if link is None:
+            return False
+        self._pressed = (link, event.x, event.y)
+        self.sel_anchor = None
+        return True
+
     def _dragged_links(self, link) -> list:
-        """The link, or every link in the selection if it is part of that."""
+        """Everything that is marked or in the text selection, if the link is
+        part of that; otherwise just the link."""
+        if link.path in self.marked:
+            return list(self.marked.values())
         sel = self.selection
         if sel:
             chosen = {k.path: k for k in self.links if self._still_there(k)
@@ -731,12 +751,7 @@ class TerminalWidget:
             self.canvas.configure(cursor="xterm")
             self.on_link_drag([], None, "cancel")
 
-    def _cancel_menu(self) -> None:
-        if self._menu_job:
-            self.canvas.after_cancel(self._menu_job)
-            self._menu_job = None
-
-    def _draw_links(self, draw) -> None:
+    def _draw_links(self, img, draw) -> None:
         if not self.links or self.screen.in_alt():
             return
         top = self.screen.view_start_abs()
@@ -744,11 +759,19 @@ class TerminalWidget:
             row = link.line - top
             if not 0 <= row < self.screen.rows or not self._still_there(link):
                 continue
-            hot = self.pointed == link
+            hot, marked = self.pointed == link, link.path in self.marked
             x0, x1 = (self.text_left + c * self.cell_w for c in (link.start, link.end + 1))
-            y = self.text_top + (row + 1) * self.cell_h - 2
-            draw.line((x0, y, x1 - 2, y), fill=_to_rgb(theme.ACCENT if hot else theme.BORDER_STRONG),
-                      width=2 if hot else 1)
+            y = self.text_top + row * self.cell_h
+            if hot or marked:
+                box = (x0 - 3, y, x1 + 3, y + self.cell_h)
+                part = img.crop(box)
+                pill = _aa_round(part.width, part.height, 4, theme.ACCENT).copy()      # it is cached
+                pill.putalpha(pill.getchannel("A").point(lambda a: a * (90 if marked else 50) // 255))
+                part.paste(pill, (0, 0), pill)
+                img.paste(part, box[:2])
+            y += self.cell_h - 2
+            draw.line((x0, y, x1 - 2, y), width=2 if hot or marked else 1,
+                      fill=_to_rgb(theme.ACCENT if hot or marked or self.ctrl else theme.BORDER_STRONG))
 
     def _on_motion(self, event) -> None:
         if self._pressed:
@@ -782,21 +805,19 @@ class TerminalWidget:
                 self.pointed = None
                 self.canvas.configure(cursor="xterm")
                 self.on_link_drag([], event, "drop")
-            elif self.on_link_menu:
-                # wait a moment: a double click selects the word instead
-                self.selection = None
+                self.marked = {}
+            else:
+                if self.marked.pop(link.path, None) is None:
+                    self.marked[link.path] = link
                 self._dirty = True
-                x, y = event.x_root, event.y_root
-                self._cancel_menu()
-                self._menu_job = self.canvas.after(280, lambda: (setattr(self, "_menu_job", None),
-                                                                 self.on_link_menu(link, x, y)))
             return
         self.sel_anchor = None
         if self.selection and self.copy_on_select:
             self.copy_selection()
 
     def _on_double(self, event) -> None:
-        self._cancel_menu()
+        if self._take_link(event):
+            return
         if self.chrome and event.y < CHROME_H:
             return
         absolute, col = self._abs_from_pixel(event.x, event.y)
@@ -817,6 +838,8 @@ class TerminalWidget:
         self._dirty = True
 
     def _on_triple(self, event) -> None:
+        if self._take_link(event):
+            return
         if self.chrome and event.y < CHROME_H:
             return
         absolute, _col = self._abs_from_pixel(event.x, event.y)
@@ -844,6 +867,9 @@ class TerminalWidget:
             ("Zoom in", lambda: self._zoom_by(1), {"shortcut": "Ctrl +"}),
             ("Zoom out", lambda: self._zoom_by(-1), {"shortcut": "Ctrl −"}),
         ]
+        link = self.link_at(event.x, event.y)
+        if link is not None and self.link_items:
+            items = self.link_items(self._dragged_links(link)) + [None] + items
         if alive and self.on_disconnect:
             items += [None, ("Disconnect", self.on_disconnect, {"danger": True})]
         elif not alive and self.on_reconnect and not self.connecting:
@@ -1113,7 +1139,7 @@ class TerminalWidget:
 
         draw = ImageDraw.Draw(img)
         self._draw_chrome(img, self.width)
-        self._draw_links(draw)
+        self._draw_links(img, draw)
         self._draw_cursor(img, draw, view, now)
         self._draw_overlays(img, draw, now)
         self._show(img)

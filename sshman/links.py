@@ -19,7 +19,8 @@ MAX_LINES = 400              # text above the screen that is read for `cd` and `
 MAX_ENTRIES = 5000
 MAX_PATHS = 40               # full paths looked up per scan
 MAX_FOLDERS = 5
-KEEP = 4.0                   # seconds a folder listing stays fresh
+SLOW = 0.5                   # seconds; only a listing that takes longer is kept
+KEEP = 4.0                   # and for how long. New files must show up at once
 
 _PROMPT = re.compile(r"^(.*?[$#%>›❯»➜λ])\s+(\S.*)$")
 _MOVES = re.compile(r"(?:^|[;&|]\s*)(?:cd|pushd|popd|z|exit|su|sudo\s+(?:-i|-s|su))\b")
@@ -67,7 +68,8 @@ def spots(lines: List[Tuple[int, str]], folder: str, home: str) -> List[Spot]:
                 if words and not re.search(r"[|;&<>*?$`]", listed.group(1)):
                     dirs = [absolute(w, folder, home) for w in words]
                     several = len(dirs) > 1
-                    base = dirs[0]
+                    # given several, ls names plain files first, then "folder:" per folder
+                    base = folder if several else dirs[0]
         elif several or (text.endswith(":") and text.startswith((".", "/"))):
             header = re.match(r"^(\S.*):$", text)
             if header:                       # "sub/dir:" above each part of ls -R or ls a b
@@ -121,7 +123,7 @@ class LinkFinder:
         self.home = ""
         self._sftp = None
         self._busy = threading.Lock()
-        self._listings: Dict[str, Tuple[float, Dict[str, bool]]] = {}
+        self._listings: Dict[str, Tuple[float, Optional[Dict[str, bool]]]] = {}
         self._paths: Dict[str, Tuple[float, Optional[bool]]] = {}
         self.broken = False
 
@@ -155,10 +157,15 @@ class LinkFinder:
         folder = folder or self.home
         found = spots(lines, folder, self.home)
         folders: Dict[str, Dict[str, bool]] = {}
+        real: Dict[str, str] = {}
         for base in dict.fromkeys([folder] + [s.base for s in reversed(found) if s.base and s.line >= first]):
             if len(folders) >= MAX_FOLDERS:
                 break
-            folders[base] = self._list(base)
+            names = self._list(base)
+            # "ls notes.txt": that is no folder, so the name belongs to this one
+            folders[base] = names if names is not None else {} if base == folder else folders[folder]
+            if names is None:
+                real[base] = folder
         links: List[Link] = []
         lookups = 0
         for spot in found:
@@ -167,10 +174,11 @@ class LinkFinder:
             for name in spot.names:
                 inside = folders.get(spot.base or "", {})
                 if name in inside:
-                    links.append(Link(*spot[:4], posixpath.join(spot.base, name), inside[name]))
+                    links.append(Link(*spot[:4], posixpath.join(real.get(spot.base, spot.base), name), inside[name]))
                     break
                 if name.startswith(("/", "~/")) or ("/" in name and spot.base):
-                    path = absolute(name, spot.base or folder, self.home)
+                    base = spot.base or folder
+                    path = absolute(name, real.get(base, base), self.home)
                     if path not in self._paths:
                         lookups += 1
                         if lookups > MAX_PATHS:
@@ -183,24 +191,26 @@ class LinkFinder:
         return wide + [k for k in links if not any(
             w.line == k.line and w.start <= k.end and k.start <= w.end for w in wide)]
 
-    def _list(self, folder: str) -> Dict[str, bool]:
+    def _list(self, folder: str) -> Optional[Dict[str, bool]]:
+        """Names in a folder, or None if it is not one that can be read."""
         now = time.monotonic()
         kept = self._listings.get(folder)
         if kept and now - kept[0] < KEEP:
             return kept[1]
-        names: Dict[str, bool] = {}
+        names: Optional[Dict[str, bool]] = {}
         try:
             for item in self._sftp.listdir_iter(folder):
                 names[item.filename] = stat.S_ISDIR(item.st_mode or 0)
                 if len(names) >= MAX_ENTRIES:
                     break
-        except FileNotFoundError:
-            pass
-        except PermissionError:
-            pass
+        except OSError:
+            if not self.session.alive:
+                raise
+            names = None
         if len(self._listings) > 50:
             self._listings.clear()
-        self._listings[folder] = (now, names)
+        if time.monotonic() - now > SLOW:
+            self._listings[folder] = (time.monotonic(), names)
         return names
 
     def _look_up(self, path: str) -> Optional[bool]:
@@ -214,7 +224,8 @@ class LinkFinder:
             is_dir = None
         if len(self._paths) > 1000:
             self._paths.clear()
-        self._paths[path] = (now, is_dir)
+        if is_dir is not None:       # what is missing now may exist a moment later
+            self._paths[path] = (now, is_dir)
         return is_dir
 
     def close(self) -> None:

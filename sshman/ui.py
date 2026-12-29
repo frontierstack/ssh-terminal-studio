@@ -184,7 +184,7 @@ class App:
         self._draw_sidebar()
         self._show_welcome()
         self._refresh_subtitle()
-        self.drops = FileDrops(self, self.term_frame)
+        self.drops = FileDrops(self, self.root)
         self.mcp = McpServer(self, lambda *a: mcp_ui.ask(self, *a))
         if self.settings.get("mcp_enabled") and not self.mcp.start():
             self._set_status("MCP server: " + self.mcp.error, "error")
