@@ -34,7 +34,7 @@ from .ai import IN_SESSION, MAX_TOOL_CHARS, TOOLS, AIError, Cancelled, TerminalT
 
 HOST = "127.0.0.1"
 PATH = "/mcp"
-VERSION = "1.1.1"
+VERSION = "1.1.2"
 MODERN = "2026-07-28"
 LEGACY = ("2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05")
 MAX_BODY = 2_000_000

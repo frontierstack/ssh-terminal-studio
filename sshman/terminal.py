@@ -139,6 +139,8 @@ class TerminalWidget:
         self._pressed: Optional[tuple] = None    # (link, x, y) while button 1 is down on one
         self.ctrl = False                     # Ctrl is held over the terminal
         self.marked: Dict[str, object] = {}   # path -> link: chosen with Ctrl+click
+        self.links_admin = None               # transfer.Admin if the links were found as root
+        self.no_access = ""                   # folder whose names can't be read by this login
         self.link_items = None                # app hook: menu items for a list of links
         self.on_link_drag = None              # app hook: (links, event, "start"|"move"|"drop"|"cancel")
         self.dragging = False                 # a link is being dragged out
@@ -702,6 +704,8 @@ class TerminalWidget:
     def _on_ctrl(self, event, held: bool) -> None:
         if self.over and held != self.ctrl:      # the key repeats while it is held
             self._point(event.x, event.y, held)
+            if held and self.no_access:
+                self.show_toast(f"{self.session.profile.user} may not read {self.no_access}, so nothing can be dragged from it")
 
     def _point(self, x: int, y: int, ctrl: bool) -> None:
         """Names can be picked up while Ctrl is held; show which one that is."""

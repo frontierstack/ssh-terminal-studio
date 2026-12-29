@@ -35,6 +35,7 @@
 | **Quick commands** | One-click commands per profile. |
 | **Drag files in** | Drop files or folders anywhere on the window. They upload to the folder the SSH terminal is in. |
 | **Drag files out** | Files and folders on the host are underlined. Hold `Ctrl` and drag one to the desktop or a folder. `Ctrl`+click selects several; right-click for a menu. |
+| **Works in root shells** | After `sudo` in the terminal, dragging uses root's rights too, so any folder works. The app runs `sudo` on that server with the password you signed in with. It never does this for the assistant or MCP. |
 | **Transfer progress** | An animated card for every upload and download: speed, time left, cancel. Large files are compressed on the way when that helps. |
 | **Files for the assistant** | It can move files and folders both ways, and edit remote files with `.bak` copies. |
 | **AI assistant** | Bring your own API key: OpenAI, Claude, Gemini, OpenRouter, or a local model. |
@@ -53,7 +54,7 @@ The file is not code-signed, so Windows SmartScreen may warn about it. You can c
 SHA-256 in the release notes:
 
 ```powershell
-Get-FileHash .\SSH-Terminal-Studio-1.1.1-win-x64.exe
+Get-FileHash .\SSH-Terminal-Studio-1.1.2-win-x64.exe
 ```
 
 Your data is kept in `%APPDATA%\SSH Terminal Studio`.

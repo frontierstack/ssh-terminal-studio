@@ -292,6 +292,10 @@ def where_text(job: Transfer) -> str:
     text = f"To {split(job.results[-1]) if job.results else ''}"
     if job.kind == "up" and job.elsewhere:
         text += f" on {job.host}"
+    if job.admin:
+        text += "  ·  as root"
+    if job.kind == "up" and job.refused:
+        text += f"  ·  no permission to write to {job.refused}"
     if job.compressed and job.wire < job.sent:
         text += f"  ·  sent as {human(job.wire)}"
     return text
@@ -406,7 +410,7 @@ class FileDrops:
     def _begin(self, term, kind: str, paths: List[str], folder: str = "",
                prepare: Optional[Callable] = None) -> None:
         session = term.session
-        key = (session, kind, folder)
+        key = (session, kind, folder, term.links_admin if kind == "down" else None)
         job = self.jobs.get(key)
         if job is not None and job.add(paths):
             return
@@ -449,8 +453,12 @@ class FileDrops:
             self._type(term, [local_quote(p) for p in paths])
             return
 
+        screen = term.screen
+        prompt = [screen.cursor_line()] if screen.offset else self._text(screen)
+
         def prepare(job: Transfer) -> None:
-            job.folder, job.front = terminal_folder(job.client)
+            job.folder, job.front, job.admin = terminal_folder(
+                job.client, prompt, term.session.profile.user, term.session.admin)
         self._begin(term, "up", paths, prepare=prepare)
 
     @staticmethod
@@ -495,12 +503,7 @@ class FileDrops:
             return
         if last and now - last[1] < 0.6:
             return
-        lines = []
-        for number in range(max(screen.line_base, first - links.MAX_LINES), first + screen.rows):
-            row = screen.line_abs(number)
-            if row is not None:
-                # one character per column, so that positions are columns
-                lines.append((number, "".join(c[0][:1] or "\0" for c in row).rstrip()))
+        lines = self._lines(screen, first)
         finder = self.finders.get(term.session)
         if finder is not None and finder.broken:
             return
@@ -510,10 +513,28 @@ class FileDrops:
         def show(found) -> None:
             if term.canvas.winfo_exists() and not term.dragging:
                 term.links = found
+                term.no_access = finder.denied
+                if finder.denied and term.session.admin.refused:
+                    term.no_access += f" (sudo: {term.session.admin.refused})"
+                term.links_admin = finder.admin
                 term._dirty = True
         if finder.scan(lines, first, lambda found: app._post(show, found)):
             self._scans = {t: v for t, v in self._scans.items() if t in app.terminals.values()}
             self._scans[term] = (key, now)
+
+    @staticmethod
+    def _lines(screen, first: int) -> List[tuple]:
+        """(number, text) of what is on screen and some lines above it."""
+        lines = []
+        for number in range(max(screen.line_base, first - links.MAX_LINES), first + screen.rows):
+            row = screen.line_abs(number)
+            if row is not None:
+                # one character per column, so that positions are columns
+                lines.append((number, "".join(c[0][:1] or "\0" for c in row).rstrip()))
+        return lines
+
+    def _text(self, screen) -> List[str]:
+        return [text for _n, text in self._lines(screen, screen.view_start_abs())]
 
     def _items(self, term, found) -> list:
         """What the right-click menu offers for names on the host."""
@@ -537,7 +558,11 @@ class FileDrops:
         if not term.session.alive:
             term.show_toast("The session is not connected")
             return
-        self._begin(term, "down", paths, folder)
+        admin = term.links_admin
+
+        def prepare(job: Transfer) -> None:
+            job.admin = admin
+        self._begin(term, "down", paths, folder, prepare)
 
     def _dragging(self, term, found, event, step: str) -> None:
         if step == "start":

@@ -30,6 +30,7 @@ except ImportError:  # pragma: no cover - the app needs it, tests report it
     paramiko = None
 
 from . import theme
+from .transfer import Admin
 
 
 def build_ssh_command(profile) -> str:
@@ -116,6 +117,7 @@ class SSHSession(BaseSession):
         self.channel = None
         self.reader: Optional[threading.Thread] = None
         self.host_key = ""
+        self.admin = None            # transfer.Admin: root's files, for dragging in a sudo shell
         self._tx: "queue.Queue[Optional[bytes]]" = queue.Queue()
 
     def connect(self, password: Optional[str] = None) -> Tuple[bool, str]:
@@ -178,6 +180,8 @@ class SSHSession(BaseSession):
             return False, self.error
 
         self.client = client
+        # with a key, the secret is its passphrase: that never goes to the host
+        self.admin = Admin("" if self.profile.key_path else secret)
         try:
             transport = client.get_transport()
             key = transport.get_remote_server_key() if transport else None
@@ -269,6 +273,8 @@ class SSHSession(BaseSession):
     def close(self) -> None:
         self.alive = False
         self._tx.put(None)
+        if self.admin:
+            self.admin.close()
         if self.channel:
             try:
                 self.channel.close()

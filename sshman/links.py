@@ -120,6 +120,10 @@ class LinkFinder:
     def __init__(self, session):
         self.session = session
         self.front = ""
+        self.admin = None            # transfer.Admin while the terminal is in a sudo shell
+        self._was_admin = False
+        self.files = None            # the SFTP connection in use: the login's or root's
+        self.denied = ""             # the terminal's folder, if this login can't read it
         self.home = ""
         self._sftp = None
         self._busy = threading.Lock()
@@ -151,11 +155,21 @@ class LinkFinder:
             self._sftp = client.open_sftp()
             self._sftp.get_channel().settimeout(10)
             self.home = self._sftp.normalize(".")
-        folder, self.front = transfer.terminal_folder(client)
+        folder, self.front, self.admin = transfer.terminal_folder(
+            client, [text for _n, text in lines], self.session.profile.user, self.session.admin)
+        self.files = self.admin.sftp(client, 1) if self.admin else self._sftp
+        if bool(self.admin) != self._was_admin:      # they do not see the same
+            self._was_admin = bool(self.admin)
+            self._listings.clear()
+            self._paths.clear()
+        self.denied = ""
         if self.front in transfer.ELSEWHERE:
             return []
-        folder = folder or self.home
-        found = spots(lines, folder, self.home)
+        folder = self.home + folder[1:] if folder.startswith("~") else folder or self.home
+        # "?" is no folder: then only full paths can be linked, never a file of
+        # the same name from somewhere else
+        home = "/root" if self.admin else self.home
+        found = spots(lines, folder, home)
         folders: Dict[str, Dict[str, bool]] = {}
         real: Dict[str, str] = {}
         for base in dict.fromkeys([folder] + [s.base for s in reversed(found) if s.base and s.line >= first]):
@@ -166,6 +180,8 @@ class LinkFinder:
             folders[base] = names if names is not None else {} if base == folder else folders[folder]
             if names is None:
                 real[base] = folder
+                if base == folder and folder != "?":
+                    self.denied = folder
         links: List[Link] = []
         lookups = 0
         for spot in found:
@@ -178,7 +194,7 @@ class LinkFinder:
                     break
                 if name.startswith(("/", "~/")) or ("/" in name and spot.base):
                     base = spot.base or folder
-                    path = absolute(name, real.get(base, base), self.home)
+                    path = absolute(name, real.get(base, base), home)
                     if path not in self._paths:
                         lookups += 1
                         if lookups > MAX_PATHS:
@@ -199,7 +215,7 @@ class LinkFinder:
             return kept[1]
         names: Optional[Dict[str, bool]] = {}
         try:
-            for item in self._sftp.listdir_iter(folder):
+            for item in self.files.listdir_iter(folder):
                 names[item.filename] = stat.S_ISDIR(item.st_mode or 0)
                 if len(names) >= MAX_ENTRIES:
                     break
@@ -219,7 +235,7 @@ class LinkFinder:
         if kept and now - kept[0] < 15:
             return kept[1]
         try:
-            is_dir: Optional[bool] = stat.S_ISDIR(self._sftp.stat(path).st_mode or 0)
+            is_dir: Optional[bool] = stat.S_ISDIR(self.files.stat(path).st_mode or 0)
         except (FileNotFoundError, PermissionError):
             is_dir = None
         if len(self._paths) > 1000:
