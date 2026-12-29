@@ -274,3 +274,7 @@ python tests/test_ssh_e2e.py        # needs the demo server on port 2222
 | Nothing opens on Linux | Install `python3-tk` |
 | An AI app says the server is not reachable | Open SSH Terminal Studio and turn on **Settings → Connect AI apps** |
 | The MCP port is taken | Change it under **Connect AI apps → Advanced**, then switch the server off and on |
+
+## License
+
+[MIT](LICENSE)
