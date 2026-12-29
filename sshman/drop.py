@@ -306,6 +306,13 @@ def known_folder(name: str) -> str:
     """Desktop or Downloads, wherever Windows keeps them for this user."""
     fallback = os.path.join(os.path.expanduser("~"), name)
     if sys.platform != "win32":
+        try:                         # the folder may have a translated name
+            with open(os.path.expanduser("~/.config/user-dirs.dirs"), encoding="utf-8") as fh:
+                found = re.search(rf'^XDG_{name[:8].upper()}_DIR="(.+)"$', fh.read(), re.M)
+            if found:
+                fallback = found.group(1).replace("$HOME", os.path.expanduser("~"))
+        except OSError:
+            pass
         return fallback if os.path.isdir(fallback) else os.path.expanduser("~")
     import ctypes
     import uuid
@@ -436,6 +443,12 @@ class FileDrops:
             del self.jobs[key]
 
     # ---- in
+    def choose(self, term) -> None:
+        """Pick files to upload to the terminal's folder."""
+        paths = filedialog.askopenfilenames(parent=self.app.root, title="Upload files")
+        if paths and self.app.terminals.get(self.app.active) is term:
+            self.dropped([os.path.normpath(p) for p in paths])
+
     def dropped(self, paths: List[str]) -> None:
         app = self.app
         term = app.terminals.get(app.active)
@@ -477,6 +490,7 @@ class FileDrops:
     # ---- out
     def attach(self, term) -> None:
         term.link_items = lambda found: self._items(term, found)
+        term.on_upload = lambda: self.choose(term)
         term.on_link_drag = lambda found, event, step: self._dragging(term, found, event, step)
 
     def _watch(self) -> None:
@@ -579,7 +593,7 @@ class FileDrops:
         inside = self._ours(x, y)
         kind, handle, title = ("ours", 0, "") if inside else window_at(x, y)
         if step != "drop":
-            ghost.move(x, y, {"ours": "Drag to the desktop or a folder", "desktop": "Save to the desktop",
+            ghost.move(x, y, {"ours": "Drag to the desktop or a folder" if sys.platform == "win32" else "Let go outside this window", "desktop": "Save to the desktop",
                               "explorer": f"Save to {title[:50]}"}.get(kind, "Save to Downloads"))
             return
         ghost.destroy()

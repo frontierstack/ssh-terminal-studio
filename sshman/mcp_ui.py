@@ -68,7 +68,7 @@ def _show(app, name, args, tab, client, box, done) -> None:
         tk.Label(body, text="This looks destructive.", bg=bg, fg=theme.ERROR,
                  font=theme.ui_font(9, True), anchor="w").pack(anchor="w", pady=(4, 0))
     shown = tk.Text(body, height=8, bg=theme.TERM_BG, fg=theme.TERM_FG, relief="flat", wrap="char",
-                    padx=10, pady=8, font=("Consolas", 10), highlightthickness=0)
+                    padx=10, pady=8, font=(theme.mono_family(), 10), highlightthickness=0)
     bar = tk.Scrollbar(body, command=shown.yview)
     shown.configure(yscrollcommand=bar.set)
     bar.pack(side="right", fill="y", pady=(10, 0))

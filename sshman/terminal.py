@@ -141,6 +141,7 @@ class TerminalWidget:
         self.marked: Dict[str, object] = {}   # path -> link: chosen with Ctrl+click
         self.links_admin = None               # transfer.Admin if the links were found as root
         self.no_access = ""                   # folder whose names can't be read by this login
+        self.on_upload = None                 # app hook: choose files to upload
         self.link_items = None                # app hook: menu items for a list of links
         self.on_link_drag = None              # app hook: (links, event, "start"|"move"|"drop"|"cancel")
         self.dragging = False                 # a link is being dragged out
@@ -871,6 +872,8 @@ class TerminalWidget:
             ("Zoom in", lambda: self._zoom_by(1), {"shortcut": "Ctrl +"}),
             ("Zoom out", lambda: self._zoom_by(-1), {"shortcut": "Ctrl −"}),
         ]
+        if alive and self.session.kind == "ssh" and self.on_upload:
+            items = [("Upload files…", self.on_upload), None] + items
         link = self.link_at(event.x, event.y)
         if link is not None and self.link_items:
             items = self.link_items(self._dragged_links(link)) + [None] + items

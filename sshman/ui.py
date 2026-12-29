@@ -118,6 +118,7 @@ class App:
             pass
         self.known_hosts = known_hosts
         widgets.clear_cache()
+        widgets.wheel_on_x11(self.root)
 
         self.sessions: Dict[str, object] = {}
         self.terminals: Dict[str, TerminalWidget] = {}
@@ -2000,8 +2001,8 @@ class App:
                     card.grid(row=i // 4, column=i % 4, padx=(0, 10), pady=(0, 10))
                     controls["themes"][name] = card
                 section_header(body, "Interface font", "Used for menus, sidebar and dialogs").pack(anchor="w")
-                ui_fonts = sorted({name for name, _ in theme.available_ui_fonts()} | {"Segoe UI"})
-                current_ui = self.settings.get("ui_font", "Segoe UI")
+                ui_fonts = sorted({name for name, _ in theme.available_ui_fonts()} | {theme.UI_FAMILY})
+                current_ui = theme.UI_FAMILY
                 if current_ui not in ui_fonts:
                     ui_fonts.append(current_ui)
                 sel = Select(body, ui_fonts, current_ui, command=setter("ui_font", True), width=260)
@@ -2016,7 +2017,7 @@ class App:
                 if cur not in fonts:
                     fonts.append(cur)
                 sel = Select(row, fonts, cur, command=setter("font"), width=260,
-                             display=lambda v: "Automatic (Cascadia Mono / Consolas)" if v == "auto" else v)
+                             display=lambda v: ("Automatic (Cascadia Mono / Consolas)" if os.name == "nt" else "Automatic") if v == "auto" else v)
                 sel.pack(side="left")
                 controls["font"] = sel
                 step = Stepper(row, int(self.settings.get("font_size", 12)), 8, 20,

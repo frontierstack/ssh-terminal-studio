@@ -37,6 +37,19 @@ def main(argv=None) -> int:
             ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("SSHTerminalStudio.App")
         except Exception:
             pass
+    if getattr(sys, "frozen", False) and sys.platform.startswith("linux"):
+        # the package's own libraries are not for programs started from here
+        os.environ.pop("LD_LIBRARY_PATH", None)
+        before = os.environ.pop("LD_LIBRARY_PATH_ORIG", None)
+        if before:
+            os.environ["LD_LIBRARY_PATH"] = before
+        if not os.path.exists("/etc/fonts/fonts.conf"):
+            # a system without any font setup: use the fonts packed with the app
+            conf = os.path.join(sys._MEIPASS, "fonts.conf")
+            with open(conf, "w", encoding="utf-8") as fh:
+                fh.write(f'<?xml version="1.0"?><fontconfig><dir>{sys._MEIPASS}/sshman/assets/fonts</dir>'
+                         f'<cachedir>{sys._MEIPASS}</cachedir></fontconfig>')
+            os.environ.setdefault("FONTCONFIG_FILE", conf)
     home = data_dir()
     parser = argparse.ArgumentParser(description=APP_NAME)
     parser.add_argument("--profiles", default=os.path.join(home, "profiles.json"),

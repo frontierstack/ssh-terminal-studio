@@ -7,14 +7,15 @@
 **A desktop SSH manager with tabs, a real terminal, and an AI assistant that asks before it acts.**
 
 ![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-3776AB?logo=python&logoColor=white)
-![Windows](https://img.shields.io/badge/exe-Windows%20x64-0078D4)
+![Windows](https://img.shields.io/badge/Windows-x64-0078D4)
+![Linux](https://img.shields.io/badge/Linux-x86__64-FCC624?logo=linux&logoColor=black)
 ![MCP](https://img.shields.io/badge/MCP-2026--07--28-6E56CF)
 [![Release](https://img.shields.io/github/v/release/frontierstack/ssh-terminal-studio?color=3dd68c)](https://github.com/frontierstack/ssh-terminal-studio/releases/latest)
 
 [**Download**](https://github.com/frontierstack/ssh-terminal-studio/releases/latest) ·
 [Features](#features) ·
 [Run from source](#run-from-source) ·
-[Build](#build-the-exe) ·
+[Build](#build-it-yourself) ·
 [AI assistant](#ai-assistant) ·
 [Connect Claude or ChatGPT](#connect-claude-or-chatgpt-mcp) ·
 [Security](#security)
@@ -33,8 +34,8 @@
 | **Terminal** | Its own xterm-compatible engine: true color, `vim`, `htop`, `less`, bracketed paste, scrollback, zoom. |
 | **Safe pasting** | A large paste at a prompt is held until you press Enter. |
 | **Quick commands** | One-click commands per profile. |
-| **Drag files in** | Drop files or folders anywhere on the window. They upload to the folder the SSH terminal is in. |
-| **Drag files out** | Files and folders on the host are underlined. Hold `Ctrl` and drag one to the desktop or a folder. `Ctrl`+click selects several; right-click for a menu. |
+| **Drag files in** | Drop files or folders anywhere on the window. They upload to the folder the SSH terminal is in. On Linux, right-click the terminal and pick **Upload files…** |
+| **Drag files out** | Files and folders on the host are underlined. Hold `Ctrl` and drag one to the desktop or a folder (on Linux: out of the window, into Downloads). `Ctrl`+click selects several; right-click for a menu. |
 | **Works in root shells** | After `sudo` in the terminal, dragging uses root's rights too, so any folder works. The app runs `sudo` on that server with the password you signed in with. It never does this for the assistant or MCP. |
 | **Transfer progress** | An animated card for every upload and download: speed, time left, cancel. Large files are compressed on the way when that helps. |
 | **Files for the assistant** | It can move files and folders both ways, and edit remote files with `.bak` copies. |
@@ -47,22 +48,37 @@ web view.
 
 ## Download
 
-1. Get the `.exe` from the [latest release](https://github.com/frontierstack/ssh-terminal-studio/releases/latest).
-2. Run it. There is nothing to install, and Python is not needed.
+There is nothing to install, and Python is not needed. Get the file for your system from the
+[latest release](https://github.com/frontierstack/ssh-terminal-studio/releases/latest); its SHA-256 is in
+the release notes.
 
-The file is not code-signed, so Windows SmartScreen may warn about it. You can check it against the
-SHA-256 in the release notes:
+### Windows
+
+Run `SSH-Terminal-Studio-1.2.0-win-x64.exe`. It is not code-signed, so Windows SmartScreen may warn about
+it. To check the file:
 
 ```powershell
-Get-FileHash .\SSH-Terminal-Studio-1.1.2-win-x64.exe
+Get-FileHash .\SSH-Terminal-Studio-1.2.0-win-x64.exe
 ```
 
 Your data is kept in `%APPDATA%\SSH Terminal Studio`.
 
+### Linux
+
+For 64-bit Intel and AMD desktops with glibc 2.28 or newer: Ubuntu 20.04, Debian 10, Fedora, RHEL 8 and
+later. Runs on X11, and on Wayland through XWayland.
+
+```bash
+tar xzf SSH-Terminal-Studio-1.2.0-linux-x86_64.tar.gz
+./ssh-terminal-studio/ssh-terminal-studio
+```
+
+Your data is kept in `~/.config/SSH Terminal Studio`.
+
 ## Run from source
 
 You need Python 3.11 or newer with Tkinter. It comes with Python on Windows; on Debian or Ubuntu
-install `python3-tk`. The app is developed and tested on Windows 10.
+install `python3-tk`. The app is developed on Windows 10; the Linux version is newer and less tested.
 
 ```bash
 git clone https://github.com/frontierstack/ssh-terminal-studio.git
@@ -94,14 +110,16 @@ python tools/ssh_test_server.py --port 2222
 Create a profile with host `127.0.0.1`, port `2222`, user `demo` and password `s3cret`. Or use a
 profile of type **Local**, which needs no server at all.
 
-## Build the exe
+## Build it yourself
 
 ```bash
 pip install pyinstaller
 python tools/build_exe.py
 ```
 
-This writes `dist/SSH Terminal Studio.exe`, a single file of about 25 MB with Python inside.
+On Windows this writes `dist/SSH Terminal Studio.exe`, a single file of about 25 MB with Python inside. On
+Linux it writes `dist/ssh-terminal-studio` (about 50 MB) and needs the package `fonts-dejavu-core`. A Linux
+build runs on systems with the same or a newer glibc than the Python and packages it was built with.
 
 ## AI assistant
 
@@ -259,7 +277,7 @@ tools/                 exe build, demo SSH server, screenshots
 |---|---|
 | Host key verification failed | If you know why the key changed, remove that host from `known_hosts.json` |
 | Letters are not evenly spaced | Pick a monospace font in **Settings → Terminal** |
-| Nothing opens on Linux | Install `python3-tk` |
+| Nothing opens on Linux, from source | Install `python3-tk` |
 | An AI app says the server is not reachable | Open SSH Terminal Studio and turn on **Settings → Connect AI apps** |
 | The MCP port is taken | Change it under **Connect AI apps → Advanced**, then switch the server off and on |
 

@@ -186,11 +186,21 @@ set_theme("midnight")
 FONT_DIR = os.path.join(os.environ.get("WINDIR", "C:\\Windows"), "Fonts")
 USER_FONT_DIR = os.path.join(os.environ.get("LOCALAPPDATA", ""), "Microsoft", "Windows", "Fonts")
 
+# Linux: fonts sit in subfolders; a packaged build brings its own as a last resort
+_LINUX_FONTS = ("/usr/share/fonts", "/usr/local/share/fonts", os.path.expanduser("~/.local/share/fonts"),
+                os.path.expanduser("~/.fonts"), os.path.join(os.path.dirname(os.path.abspath(__file__)), "assets", "fonts"))
+_linux_index: Optional[Dict[str, str]] = None
+
 MONO_CANDIDATES = [
     "CascadiaMono.ttf",
     "Cascadia.ttf",
     "consola.ttf",
     "courier.ttf",
+    "JetBrainsMono-Regular.ttf",
+    "DejaVuSansMono.ttf",
+    "UbuntuMono-R.ttf",
+    "LiberationMono-Regular.ttf",
+    "NotoSansMono-Regular.ttf",
 ]
 # (display name, font file) - the fixed list; anything else monospaced that is
 # installed is picked up by available_mono_fonts() as well.
@@ -215,6 +225,8 @@ MONO_FONTS = [
 _MONO_BOLD = {
     "CascadiaMono.ttf": "CascadiaMono.ttf", "consola.ttf": "consolab.ttf",
     "courier.ttf": "courbd.ttf", "JetBrainsMono-Regular.ttf": "JetBrainsMono-Bold.ttf",
+    "DejaVuSansMono.ttf": "DejaVuSansMono-Bold.ttf", "UbuntuMono-R.ttf": "UbuntuMono-B.ttf",
+    "LiberationMono-Regular.ttf": "LiberationMono-Bold.ttf", "NotoSansMono-Regular.ttf": "NotoSansMono-Bold.ttf",
 }
 
 UI_FONT_CHOICES = [
@@ -226,6 +238,10 @@ UI_FONT_CHOICES = [
     ("Arial", "arial.ttf"),
     ("Consolas", "consola.ttf"),
     ("Cascadia Mono", "CascadiaMono.ttf"),
+    ("Noto Sans", "NotoSans-Regular.ttf"),
+    ("Ubuntu", "Ubuntu-R.ttf"),
+    ("DejaVu Sans", "DejaVuSans.ttf"),
+    ("Liberation Sans", "LiberationSans-Regular.ttf"),
 ]
 
 UI_FAMILY = "Segoe UI"
@@ -240,6 +256,10 @@ _UI_FILES = {
     "arial": ("arial.ttf", "arialbd.ttf"),
     "consolas": ("consola.ttf", "consolab.ttf"),
     "cascadia mono": ("CascadiaMono.ttf", "CascadiaMono.ttf"),
+    "noto sans": ("NotoSans-Regular.ttf", "NotoSans-Bold.ttf"),
+    "ubuntu": ("Ubuntu-R.ttf", "Ubuntu-B.ttf"),
+    "dejavu sans": ("DejaVuSans.ttf", "DejaVuSans-Bold.ttf"),
+    "liberation sans": ("LiberationSans-Regular.ttf", "LiberationSans-Bold.ttf"),
 }
 
 _MONO_HINTS = ("mono", "consola", "cascadia", "courier", "lucon", "hack",
@@ -248,7 +268,22 @@ _MONO_SKIP = ("bold", "italic", "light", "semi", "extra", "thin", "medium", "bla
               "bd.", "bi.", "z.", "i.", "pl.", "nf.")
 
 
+def _linux_fonts() -> Dict[str, str]:
+    """File name -> path of every installed font."""
+    global _linux_index
+    if _linux_index is None:
+        _linux_index = {}
+        for top in _LINUX_FONTS:
+            for base, _dirs, files in os.walk(top):
+                for file in files:
+                    if file.lower().endswith((".ttf", ".otf")):
+                        _linux_index.setdefault(file, os.path.join(base, file))
+    return _linux_index
+
+
 def _font_path(file: str) -> Optional[str]:
+    if os.name != "nt":
+        return _linux_fonts().get(file)
     for folder in (FONT_DIR, USER_FONT_DIR):
         if folder:
             path = os.path.join(folder, file)
@@ -266,9 +301,9 @@ def available_mono_fonts() -> List[Tuple[str, str]]:
             found.append((display, file))
             seen.add(file.lower())
             seen.add(display.lower())
-    for folder in (FONT_DIR, USER_FONT_DIR):
+    for folder in (FONT_DIR, USER_FONT_DIR) if os.name == "nt" else ("",):
         try:
-            files = sorted(os.listdir(folder)) if folder else []
+            files = sorted(os.listdir(folder) if folder else [] if os.name == "nt" else _linux_fonts())
         except OSError:
             files = []
         for file in files:
@@ -297,7 +332,16 @@ def available_ui_fonts() -> List[Tuple[str, str]]:
 def set_ui_font(name: str) -> str:
     global UI_FAMILY
     UI_FAMILY = name or "Segoe UI"
+    if os.name != "nt" and not _font_path(_UI_FILES.get(UI_FAMILY.lower(), ("",))[0]):
+        # the default is a Windows font: take what looks closest
+        here = [n for n, _f in available_ui_fonts() if "Mono" not in n]
+        UI_FAMILY = next((n for n in ("Noto Sans", "Ubuntu", "DejaVu Sans") if n in here), (here or ["DejaVu Sans"])[0])
     return UI_FAMILY
+
+
+def mono_family() -> str:
+    """A fixed-width font for text drawn by Tk."""
+    return "Consolas" if os.name == "nt" else "DejaVu Sans Mono"
 
 
 _PIL_FONTS: Dict[tuple, object] = {}
@@ -340,7 +384,7 @@ def ui_pil_font(size: int = 10, bold: bool = False):
         return _PIL_FONTS[key]
     regular, semibold = _UI_FILES.get(UI_FAMILY.lower(), ("segoeui.ttf", "seguisb.ttf"))
     font = None
-    for file in ((semibold, regular) if bold else (regular,)) + ("segoeui.ttf", "arial.ttf"):
+    for file in ((semibold, regular) if bold else (regular,)) + ("segoeui.ttf", "arial.ttf", "DejaVuSans.ttf", "LiberationSans-Regular.ttf"):
         path = _font_path(file)
         if path:
             font = ImageFont.truetype(path, size)

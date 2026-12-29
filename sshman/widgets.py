@@ -800,6 +800,21 @@ class Stepper(tk.Frame):
 
 
 # --------------------------------------------------------------- PopupMenu --
+def wheel_on_x11(root) -> None:
+    """X11 reports the wheel as buttons 4 and 5; pass it on as wheel events."""
+    if root.tk.call("tk", "windowingsystem") != "x11" or float(root.tk.call("info", "tclversion")) >= 8.7:
+        return
+
+    def turn(event, delta: int) -> None:
+        try:
+            event.widget.event_generate("<MouseWheel>", delta=delta, x=event.x, y=event.y, rootx=event.x_root,
+                                        rooty=event.y_root, state=event.state & 0xFF)
+        except (AttributeError, tk.TclError):
+            pass
+    root.bind_all("<Button-4>", lambda e: turn(e, 120), add="+")
+    root.bind_all("<Button-5>", lambda e: turn(e, -120), add="+")
+
+
 class PopupMenu:
     """Flat popup menu. items: (label, command, opts) tuples or None for a
     separator. opts keys: shortcut, enabled, danger, checked."""
